@@ -6,12 +6,72 @@ const cors = require('cors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 require('dotenv').config();
 
 const app = express();
 
 app.use(express.json());
 app.use(cors());
+
+// ==================== CONFIG & HELPERS ====================
+
+const DB_NAME = process.env.DB_NAME || 'FigurinesDB';
+const BASE_URL = process.env.BASE_URL || 'https://mern.rgod.me';
+const MIN_PASSWORD_LENGTH = 8;
+const RESET_MAX_ATTEMPTS = 5;
+const RESEND_COOLDOWN_MS = 60 * 1000;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const isStr = (v) => typeof v === 'string';
+const allStrings = (...vals) => vals.every(isStr);
+const normalizeEmail = (v) => v.trim().toLowerCase();
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Brevo SMTP transporter (host/port can be overridden, e.g. EMAIL_PORT=2525)
+const transporter = nodemailer.createTransport({
+  host: process.env.EMAIL_HOST || 'smtp-relay.brevo.com',
+  port: Number(process.env.EMAIL_PORT) || 587,
+  secure: false,
+  connectionTimeout: 10000,
+  greetingTimeout: 10000,
+  socketTimeout: 15000,
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS
+  }
+});
+
+// Sends an email and never throws. Returns true if sent (or skipped in tests).
+async function sendMailSafe(options) {
+  if (process.env.NODE_ENV === 'test') return true;
+  try {
+    await transporter.sendMail({
+      from: process.env.EMAIL_FROM || process.env.EMAIL_USER,
+      ...options
+    });
+    return true;
+  } catch (err) {
+    console.error('Email send failed:', err.message);
+    return false;
+  }
+}
+
+function sendVerificationEmail({ email, firstName }, token) {
+  const verifyUrl = `${BASE_URL}/api/verify-email?token=${token}`;
+  return sendMailSafe({
+    to: email,
+    subject: 'Verify your Secret Shop account',
+    html: `
+      <h2>Welcome, ${escapeHtml(firstName)}!</h2>
+      <p>Click the link below to verify your email address before logging in:</p>
+      <p><a href="${verifyUrl}">Verify My Email</a></p>
+    `
+  });
+}
 
 // Ensure uploads directory exists and serve uploaded PNGs statically
 const uploadDir = path.join(__dirname, 'uploads');
@@ -35,7 +95,7 @@ mongoose.connect(process.env.MONGO_URI)
 
 const client = new MongoClient(process.env.MONGO_URI);
 client.connect()
-  .then(() => console.log('MongoClient connected to MongoDB Atlas: FigurinesDB'))
+  .then(() => console.log(`MongoClient connected to MongoDB Atlas: ${DB_NAME}`))
   .catch(err => console.error('MongoClient Connection Error:', err));
 
 // Helper to normalize older DB records so frontend always gets imageUrl & stock
@@ -51,37 +111,66 @@ function normalizeFigure(doc) {
 
 app.post('/api/register', async (req, res) => {
   try {
-    const { username, password, firstName, lastName, email } = req.body;
+    const { username, password, firstName, lastName, email } = req.body || {};
+    const requiredMsg = 'All fields (username, password, firstName, lastName, email) are required';
 
-    if (!username || !password || !firstName || !lastName || !email) {
-      return res.status(400).json({ error: 'All fields (username, password, firstName, lastName, email) are required' });
+    if (!allStrings(username, password, firstName, lastName, email)) {
+      return res.status(400).json({ error: requiredMsg });
     }
 
-    const db = client.db('FigurinesDB');
-    const existingUser = await db.collection('users').findOne({ $or: [{ username }, { email }] });
+    const cleanUsername = username.trim();
+    const cleanFirst = firstName.trim();
+    const cleanLast = lastName.trim();
+    const cleanEmail = normalizeEmail(email);
+
+    if (!cleanUsername || !cleanFirst || !cleanLast || !cleanEmail || !password) {
+      return res.status(400).json({ error: requiredMsg });
+    }
+    if (!EMAIL_REGEX.test(cleanEmail)) {
+      return res.status(400).json({ error: 'Please enter a valid email address' });
+    }
+    if (password.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+    }
+
+    const db = client.db(DB_NAME);
+    const existingUser = await db.collection('users').findOne({
+      $or: [{ username: cleanUsername }, { email: cleanEmail }]
+    });
     if (existingUser) {
       return res.status(400).json({ error: 'Username or email is already taken' });
     }
 
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
+    const verificationToken = crypto.randomBytes(32).toString('hex');
 
     const newUser = {
-      username,
+      username: cleanUsername,
       password: hashedPassword,
-      firstName,
-      lastName,
-      email
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      email: cleanEmail,
+      isVerified: false,
+      verificationToken,
+      verificationSentAt: Date.now()
     };
 
     const result = await db.collection('users').insertOne(newUser);
+
+    // A failed email must not turn a successful registration into a 500.
+    const emailSent = await sendVerificationEmail(newUser, verificationToken);
+
     res.status(201).json({
       id: result.insertedId,
-      username,
-      firstName,
-      lastName,
-      email,
-      message: 'User registered successfully'
+      username: cleanUsername,
+      firstName: cleanFirst,
+      lastName: cleanLast,
+      email: cleanEmail,
+      emailSent,
+      message: emailSent
+        ? 'User registered. Please check your email to verify your account.'
+        : 'User registered, but the verification email could not be sent. Use "resend verification" to try again.'
     });
   } catch (err) {
     console.error(err);
@@ -89,23 +178,94 @@ app.post('/api/register', async (req, res) => {
   }
 });
 
+app.get('/api/verify-email', async (req, res) => {
+  try {
+    const { token } = req.query;
+    if (!isStr(token) || !token) {
+      return res.status(400).send('<h1>Invalid verification link.</h1>');
+    }
+
+    const db = client.db(DB_NAME);
+    const user = await db.collection('users').findOne({ verificationToken: token });
+    if (!user) {
+      return res.status(400).send(
+        '<h1>This verification link is invalid or was already used.</h1><p>If you already verified, just log in. Otherwise request a new link from the app.</p>'
+      );
+    }
+
+    await db.collection('users').updateOne(
+      { _id: user._id },
+      { $set: { isVerified: true }, $unset: { verificationToken: '', verificationSentAt: '' } }
+    );
+
+    res.status(200).send(`
+      <html>
+        <body style="font-family: sans-serif; text-align: center; padding: 40px;">
+          <h1>Email Verified!</h1>
+          <p>Your account is now active. You can return to the app and log in.</p>
+          <a href="${BASE_URL}">Go to Login</a>
+        </body>
+      </html>
+    `);
+  } catch (err) {
+    console.error(err);
+    res.status(500).send('<h1>Server error during verification.</h1>');
+  }
+});
+
+app.post('/api/resend-verification', async (req, res) => {
+  const generic = { message: 'If that account exists and is unverified, a new verification email has been sent.' };
+  try {
+    const { email } = req.body || {};
+    if (!isStr(email) || !email.trim()) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    const db = client.db(DB_NAME);
+    const user = await db.collection('users').findOne({ email: normalizeEmail(email) });
+
+    if (user && user.isVerified === false) {
+      const last = user.verificationSentAt || 0;
+      if (Date.now() - last >= RESEND_COOLDOWN_MS) {
+        const verificationToken = crypto.randomBytes(32).toString('hex');
+        await db.collection('users').updateOne(
+          { _id: user._id },
+          { $set: { verificationToken, verificationSentAt: Date.now() } }
+        );
+        await sendVerificationEmail(user, verificationToken);
+      }
+    }
+
+    res.status(200).json(generic);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error resending verification email' });
+  }
+});
+
 app.post('/api/login', async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { username, password } = req.body || {};
 
-    if (!username || !password) {
+    if (!isStr(username) || !isStr(password) || !username.trim() || !password) {
       return res.status(400).json({ error: 'Username and password are required' });
     }
 
-    const db = client.db('FigurinesDB');
-    const user = await db.collection('users').findOne({ username });
+    const db = client.db(DB_NAME);
+    const user = await db.collection('users').findOne({ username: username.trim() });
     if (!user) {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
+    // Check the password first so unverified usernames can't be probed.
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
       return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
+    // Older accounts with no isVerified field are allowed in.
+    if (user.isVerified === false) {
+      return res.status(403).json({ error: 'Please verify your email before logging in.' });
     }
 
     res.status(200).json({
@@ -122,26 +282,113 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
+app.post('/api/forgot-password', async (req, res) => {
+  const generic = { message: 'If that email exists, a reset code has been sent.' };
+  try {
+    const { email } = req.body || {};
+    if (!isStr(email) || !email.trim()) {
+      return res.status(400).json({ error: 'Email is required' });
+    }
+
+    const db = client.db(DB_NAME);
+    const user = await db.collection('users').findOne({ email: normalizeEmail(email) });
+
+    if (user) {
+      const resetCode = crypto.randomInt(100000, 1000000).toString();
+      const resetCodeExpires = Date.now() + 15 * 60 * 1000;
+
+      await db.collection('users').updateOne(
+        { _id: user._id },
+        { $set: { resetCode, resetCodeExpires, resetAttempts: 0 } }
+      );
+
+      await sendMailSafe({
+        to: user.email,
+        subject: 'Your Secret Shop Password Reset Code',
+        html: `
+          <h2>Password Reset</h2>
+          <p>Your 6-digit password reset code is: <strong>${resetCode}</strong></p>
+          <p>This code expires in 15 minutes.</p>
+        `
+      });
+    }
+
+    // Same answer whether or not the email exists, and whether or not sending worked.
+    res.status(200).json(generic);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error sending reset email' });
+  }
+});
+
+app.post('/api/reset-password', async (req, res) => {
+  try {
+    const { email, code, newPassword } = req.body || {};
+    if (!allStrings(email, code, newPassword) || !email.trim() || !code || !newPassword) {
+      return res.status(400).json({ error: 'Email, reset code, and new password are required' });
+    }
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      return res.status(400).json({ error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` });
+    }
+
+    const db = client.db(DB_NAME);
+    const user = await db.collection('users').findOne({ email: normalizeEmail(email) });
+
+    const invalid =
+      !user ||
+      !user.resetCode ||
+      !user.resetCodeExpires ||
+      user.resetCodeExpires < Date.now() ||
+      (user.resetAttempts || 0) >= RESET_MAX_ATTEMPTS;
+
+    if (invalid) {
+      return res.status(400).json({ error: 'Invalid or expired reset code' });
+    }
+
+    if (user.resetCode !== code.trim()) {
+      await db.collection('users').updateOne({ _id: user._id }, { $inc: { resetAttempts: 1 } });
+      return res.status(400).json({ error: 'Invalid or expired reset code' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+    // Getting the code by email proves ownership, so the account is also marked verified.
+    await db.collection('users').updateOne(
+      { _id: user._id },
+      {
+        $set: { password: hashedPassword, isVerified: true },
+        $unset: { resetCode: '', resetCodeExpires: '', resetAttempts: '', verificationToken: '', verificationSentAt: '' }
+      }
+    );
+
+    res.status(200).json({ message: 'Password reset successful. You can now log in.' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Server error resetting password' });
+  }
+});
+
 // ==================== FIGURE CATALOG ROUTES ====================
 
-// GET /api/figures?search=...&category=...
 app.get('/api/figures', async (req, res) => {
   try {
     const { search, category } = req.query;
     const filter = {};
 
-    if (search && search.trim() !== '') {
+    if (isStr(search) && search.trim() !== '') {
+      const pattern = escapeRegex(search.trim());
       filter.$or = [
-        { name: { $regex: search.trim(), $options: 'i' } },
-        { manufacturer: { $regex: search.trim(), $options: 'i' } }
+        { name: { $regex: pattern, $options: 'i' } },
+        { manufacturer: { $regex: pattern, $options: 'i' } }
       ];
     }
 
-    if (category && category !== 'All') {
+    if (isStr(category) && category !== 'All') {
       filter.category = category;
     }
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const figures = await db.collection('figurines').find(filter).toArray();
     res.status(200).json(figures.map(normalizeFigure));
   } catch (err) {
@@ -161,6 +408,9 @@ app.post('/api/figures', upload.single('image'), async (req, res) => {
     if (!name || !manufacturer || price === undefined || !category || !imageUrl) {
       return res.status(400).json({ error: 'All fields (name, manufacturer, price, category, image) are required' });
     }
+    if (!allStrings(name, manufacturer, category, imageUrl)) {
+      return res.status(400).json({ error: 'Invalid input' });
+    }
 
     const newFig = {
       name,
@@ -170,11 +420,11 @@ app.post('/api/figures', upload.single('image'), async (req, res) => {
       imageUrl,
       image: imageUrl,
       stock: stock !== undefined ? Number(stock) : 1,
-      ...(description ? { description } : {}),
-      ...(userId ? { userId } : {})
+      ...(isStr(description) && description ? { description } : {}),
+      ...(isStr(userId) && userId ? { userId } : {})
     };
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const result = await db.collection('figurines').insertOne(newFig);
     res.status(201).json(normalizeFigure({ _id: result.insertedId, ...newFig }));
   } catch (err) {
@@ -183,19 +433,22 @@ app.post('/api/figures', upload.single('image'), async (req, res) => {
   }
 });
 
-// Legacy alias kept so your co-API dev's /api/addfig tests continue working
+// Legacy alias kept so /api/addfig tests continue working
 app.post('/api/addfig', async (req, res) => {
   try {
-    const { name, description, category, image, imageUrl, manufacturer, price, stock } = req.body;
+    const { name, description, category, image, imageUrl, manufacturer, price, stock } = req.body || {};
     const resolvedImage = imageUrl || image;
 
     if (!name || !category || !resolvedImage || !manufacturer || price === undefined) {
       return res.status(400).json({ error: 'All fields (name, category, image, manufacturer, price) are required' });
     }
+    if (!allStrings(name, category, resolvedImage, manufacturer)) {
+      return res.status(400).json({ error: 'Invalid input' });
+    }
 
     const newFig = {
       name,
-      description: description || '',
+      description: isStr(description) ? description : '',
       category,
       image: resolvedImage,
       imageUrl: resolvedImage,
@@ -204,7 +457,7 @@ app.post('/api/addfig', async (req, res) => {
       stock: stock !== undefined ? Number(stock) : 1
     };
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const result = await db.collection('figurines').insertOne(newFig);
     res.status(201).json({ id: result.insertedId, message: 'Figurine added successfully' });
   } catch (err) {
@@ -215,7 +468,6 @@ app.post('/api/addfig', async (req, res) => {
 
 // ==================== SHOPPING CART ROUTES ====================
 
-// Helper to build CartItem[] expected by CartPage.tsx and HomePage.tsx
 async function buildPopulatedCart(db, userId) {
   const cart = await db.collection('carts').findOne({ userId });
   if (!cart || !Array.isArray(cart.items) || cart.items.length === 0) {
@@ -236,11 +488,10 @@ async function buildPopulatedCart(db, userId) {
   return populated;
 }
 
-// GET /api/cart/:userId
 app.get('/api/cart/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const items = await buildPopulatedCart(db, userId);
     res.status(200).json(items);
   } catch (err) {
@@ -249,18 +500,17 @@ app.get('/api/cart/:userId', async (req, res) => {
   }
 });
 
-// POST /api/cart/add
 app.post('/api/cart/add', async (req, res) => {
   try {
-    const { userId, figureId } = req.body;
-    if (!userId || !figureId) {
+    const { userId, figureId } = req.body || {};
+    if (!userId || !figureId || !allStrings(userId, figureId)) {
       return res.status(400).json({ error: 'userId and figureId are required' });
     }
     if (!ObjectId.isValid(figureId)) {
       return res.status(400).json({ error: 'Invalid figureId' });
     }
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const figure = await db.collection('figurines').findOne({ _id: new ObjectId(figureId) });
     if (!figure) {
       return res.status(404).json({ error: 'Figurine not found' });
@@ -271,7 +521,6 @@ app.post('/api/cart/add', async (req, res) => {
       return res.status(400).json({ error: 'This figure is out of stock' });
     }
 
-    // Decrement stock in catalogue so HomePage greys out 0-stock items
     await db.collection('figurines').updateOne(
       { _id: new ObjectId(figureId) },
       { $set: { stock: currentStock - 1 } }
@@ -304,15 +553,14 @@ app.post('/api/cart/add', async (req, res) => {
   }
 });
 
-// POST /api/cart/remove
 app.post('/api/cart/remove', async (req, res) => {
   try {
-    const { userId, figureId } = req.body;
-    if (!userId || !figureId) {
+    const { userId, figureId } = req.body || {};
+    if (!userId || !figureId || !allStrings(userId, figureId)) {
       return res.status(400).json({ error: 'userId and figureId are required' });
     }
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     const cart = await db.collection('carts').findOne({ userId });
     if (!cart) {
       return res.status(200).json([]);
@@ -326,7 +574,6 @@ app.post('/api/cart/remove', async (req, res) => {
       { $set: { items: remainingItems } }
     );
 
-    // Restore stock when removed from cart without purchasing
     if (removedItem && ObjectId.isValid(figureId)) {
       await db.collection('figurines').updateOne(
         { _id: new ObjectId(figureId) },
@@ -342,15 +589,14 @@ app.post('/api/cart/remove', async (req, res) => {
   }
 });
 
-// POST /api/cart/checkout
 app.post('/api/cart/checkout', async (req, res) => {
   try {
-    const { userId } = req.body;
-    if (!userId) {
+    const { userId } = req.body || {};
+    if (!userId || !isStr(userId)) {
       return res.status(400).json({ error: 'userId is required' });
     }
 
-    const db = client.db('FigurinesDB');
+    const db = client.db(DB_NAME);
     await db.collection('carts').updateOne(
       { userId },
       { $set: { items: [] } },
@@ -365,4 +611,8 @@ app.post('/api/cart/checkout', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+}
+
+module.exports = { app, client, mongoose };
