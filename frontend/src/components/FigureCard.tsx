@@ -1,5 +1,6 @@
 import type { Figure } from '../types/shop';
-import { buildPath } from '../utils/buildPath';
+import { categoryStyle } from '../utils/categories';
+import FigureArt from './FigureArt';
 
 interface FigureCardProps {
   figure: Figure;
@@ -8,49 +9,39 @@ interface FigureCardProps {
 
 export default function FigureCard({ figure, onAddToCart }: FigureCardProps) {
   const isAvailable = figure.stock > 0;
+  const style = categoryStyle(figure.category);
+  const lowStock = isAvailable && figure.stock <= 2;
 
   return (
-    <div
-      className={`card h-100 shadow-sm ${!isAvailable ? 'bg-light text-muted border-secondary' : ''}`}
-      style={{
-        opacity: isAvailable ? 1 : 0.55,
-        filter: isAvailable ? 'none' : 'grayscale(85%)',
-        transition: 'all 0.2s ease-in-out'
-      }}
-    >
-      <div className="p-3 text-center bg-white border-bottom" style={{ height: '220px' }}>
-        <img
-          src={buildPath(figure.imageUrl)}
-          alt={figure.name}
-          className="h-100 w-auto object-fit-contain"
-          style={{ maxWidth: '100%' }}
-        />
+    <article className={`figure-card ${isAvailable ? '' : 'figure-card--sold-out'}`}>
+      <div className="figure-card__media">
+        <FigureArt imageUrl={figure.imageUrl} name={figure.name} category={figure.category} />
+
+        <span className="category-badge" style={{ backgroundColor: style.color }}>
+          <i className={`bi ${style.icon}`} aria-hidden="true"></i> {style.label}
+        </span>
+
+        {!isAvailable && <span className="sold-out-ribbon">Sold out</span>}
+        {lowStock && <span className="stock-pill">Only {figure.stock} left</span>}
       </div>
 
-      <div className="card-body d-flex flex-column">
-        <div className="d-flex justify-content-between align-items-start mb-2">
-          <span className="badge bg-secondary">{figure.category}</span>
-          <span className={`badge ${isAvailable ? 'bg-success' : 'bg-danger'}`}>
-            {isAvailable ? `Available (${figure.stock} left)` : 'Out of Stock'}
-          </span>
-        </div>
+      <div className="figure-card__body">
+        <p className="figure-card__maker">{figure.manufacturer || 'Unknown maker'}</p>
+        <h3 className="figure-card__name">{figure.name}</h3>
 
-        <h5 className="card-title mb-1">{figure.name}</h5>
-        <p className="card-text text-muted small mb-2">
-          Manufacturer: <strong>{figure.manufacturer}</strong>
-        </p>
-
-        <div className="mt-auto pt-2 border-top d-flex justify-content-between align-items-center">
-          <span className="fs-5 fw-bold">${figure.price.toFixed(2)}</span>
+        <div className="figure-card__footer">
+          <span className="price">${figure.price.toFixed(2)}</span>
           <button
-            className={`btn btn-sm ${isAvailable ? 'btn-primary' : 'btn-secondary'}`}
+            type="button"
+            className="btn btn-gold btn-sm"
             disabled={!isAvailable}
             onClick={() => onAddToCart(figure._id)}
+            aria-label={isAvailable ? `Add ${figure.name} to cart` : `${figure.name} is sold out`}
           >
-            {isAvailable ? 'Add to Cart' : 'Unavailable'}
+            {isAvailable ? <><i className="bi bi-bag-plus-fill me-1"></i>Add</> : 'Sold out'}
           </button>
         </div>
       </div>
-    </div>
+    </article>
   );
 }

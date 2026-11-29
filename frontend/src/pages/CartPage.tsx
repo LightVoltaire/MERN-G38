@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import FigureArt from '../components/FigureArt';
 import { getSession } from '../utils/session';
 import type { CartItem } from '../types/shop';
 import { buildPath } from '../utils/buildPath';
+import { categoryStyle } from '../utils/categories';
 
 export default function CartPage() {
   const session = getSession();
@@ -53,80 +55,82 @@ export default function CartPage() {
     <>
       <Navbar cartCount={totalCount} />
 
-      <main className="app-container flex-grow-1">
-        <div className="d-flex justify-content-between align-items-center mb-4">
-          <h1 className="h3 fw-bold mb-0">
-            <i className="bi bi-cart3 me-2 text-primary"></i>
-            Your Shopping Cart
+      <main className="container py-4 flex-grow-1">
+        <div className="section-head">
+          <h1 className="section-head__title">
+            Your cart
+            {totalCount > 0 && <span className="section-head__count">{totalCount}</span>}
           </h1>
-          <Link to="/home" className="btn btn-outline-primary btn-sm">
-            <i className="bi bi-arrow-left me-1"></i>
-            Back to Catalogue
+          <Link to="/home" className="btn btn-outline-ink btn-sm">
+            <i className="bi bi-arrow-left me-1" aria-hidden="true"></i>Keep browsing
           </Link>
         </div>
 
         {checkoutMsg && (
-          <div className="alert alert-success" role="alert">
-            <i className="bi bi-check-circle-fill me-2"></i>
-            {checkoutMsg}
+          <div className="checkout-success" role="status">
+            <i className="bi bi-patch-check-fill" aria-hidden="true"></i>
+            <div>
+              <strong>Order placed!</strong>
+              <div>{checkoutMsg}</div>
+            </div>
           </div>
         )}
 
         {loading ? (
-          <div className="text-center py-5 text-muted">Loading cart...</div>
+          <div className="text-center py-5 text-muted">Loading cart…</div>
         ) : items.length === 0 ? (
-          <div className="card p-5 text-center">
-            <p className="text-muted mb-3">Your shopping cart is empty.</p>
-            <div>
-              <Link to="/home" className="btn btn-primary">
-                Browse Action Figures
-              </Link>
+          !checkoutMsg && (
+            <div className="empty-state">
+              <i className="bi bi-bag" aria-hidden="true"></i>
+              <h3>Your cart is empty</h3>
+              <p>Every collection starts with one figure.</p>
+              <Link to="/home" className="btn btn-gold">Browse figures</Link>
             </div>
-          </div>
+          )
         ) : (
-          <div className="card shadow-sm">
-            <div className="list-group list-group-flush">
-              {items.map(({ figure, quantity }) => (
-                <div
-                  key={figure._id}
-                  className="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-3 py-3"
-                >
-                  <div className="d-flex align-items-center gap-3">
-                    <img
-                      src={buildPath(figure.imageUrl)}
-                      alt={figure.name}
-                      className="bg-white border rounded p-1"
-                      style={{ width: '68px', height: '68px', objectFit: 'contain' }}
-                    />
-                    <div>
-                      <h6 className="mb-1 fw-bold">{figure.name}</h6>
-                      <small className="text-muted">
-                        {figure.manufacturer} • {figure.category} • Qty: {quantity}
-                      </small>
-                    </div>
-                  </div>
-
-                  <div className="d-flex align-items-center gap-3">
-                    <span className="fs-6 fw-bold">${(figure.price * quantity).toFixed(2)}</span>
-                    <button
-                      type="button"
-                      className="btn btn-outline-danger btn-sm"
-                      onClick={() => handleRemove(figure._id)}
-                    >
-                      <i className="bi bi-trash me-1"></i>
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
+          <div className="row g-4">
+            <div className="col-lg-8">
+              <ul className="cart-list">
+                {items.map(({ figure, quantity }) => {
+                  const s = categoryStyle(figure.category);
+                  return (
+                    <li key={figure._id} className="cart-line">
+                      <div className="cart-line__thumb">
+                        <FigureArt imageUrl={figure.imageUrl} name={figure.name} category={figure.category} size="thumb" />
+                      </div>
+                      <div className="cart-line__info">
+                        <h2 className="cart-line__name">{figure.name}</h2>
+                        <div className="cart-line__meta">
+                          <span className="dot" style={{ backgroundColor: s.color }} aria-hidden="true"></span>
+                          {s.label} · {figure.manufacturer || 'Unknown maker'} · Qty {quantity}
+                        </div>
+                      </div>
+                      <span className="cart-line__price">${(figure.price * quantity).toFixed(2)}</span>
+                      <button
+                        type="button"
+                        className="btn btn-icon"
+                        onClick={() => handleRemove(figure._id)}
+                        aria-label={`Remove ${figure.name}`}
+                        title="Remove"
+                      >
+                        <i className="bi bi-trash3" aria-hidden="true"></i>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
-            <div className="card-footer bg-white d-flex justify-content-between align-items-center py-3">
-              <h4 className="mb-0 fw-bold">Total: ${totalCost.toFixed(2)}</h4>
-              <button type="button" className="btn btn-success btn-lg" onClick={handleCheckout}>
-                <i className="bi bi-bag-check-fill me-2"></i>
-                Complete Purchase
-              </button>
+            <div className="col-lg-4">
+              <aside className="summary">
+                <h2 className="summary__title">Order summary</h2>
+                <div className="summary__row"><span>Items</span><span>{totalCount}</span></div>
+                <div className="summary__row"><span>Shipping</span><span className="text-success">Free</span></div>
+                <div className="summary__row summary__total"><span>Total</span><span>${totalCost.toFixed(2)}</span></div>
+                <button type="button" className="btn btn-gold w-100 py-2 mt-3" onClick={handleCheckout}>
+                  <i className="bi bi-lock-fill me-1" aria-hidden="true"></i>Complete purchase
+                </button>
+              </aside>
             </div>
           </div>
         )}

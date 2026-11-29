@@ -181,8 +181,10 @@ app.post('/api/figures', upload.single('image'), async (req, res) => {
       ? `/uploads/${req.file.filename}`
       : (req.body.imageUrl || req.body.image || '');
 
-    if (!name || !manufacturer || price === undefined || !category || !imageUrl) {
-      return res.status(400).json({ error: 'All fields (name, manufacturer, price, category, image) are required' });
+    // The photo is optional: the frontend shows a card in the category's
+    // color for figures without one
+    if (!name || !manufacturer || price === undefined || !category) {
+      return res.status(400).json({ error: 'All fields (name, manufacturer, price, category) are required' });
     }
 
     const newFig = {
