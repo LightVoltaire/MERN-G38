@@ -54,6 +54,9 @@ export default function AuthPage() {
     }
   };
 
+  // TODO: hook up the forgot-password flow (e.g. navigate to a reset page)
+  const handleForgotPassword = () => {};
+
   const switchTo = (register: boolean) => {
     setIsRegister(register);
     setError('');
@@ -118,7 +121,14 @@ export default function AuthPage() {
             </div>
 
             <div className="mb-4">
-              <label className="form-label" htmlFor="password">Password</label>
+              <div className="d-flex justify-content-between align-items-baseline">
+                <label className="form-label" htmlFor="password">Password</label>
+                {!isRegister && (
+                  <button type="button" className="forgot-link" onClick={handleForgotPassword}>
+                    Forgot password?
+                  </button>
+                )}
+              </div>
               <input
                 id="password"
                 type="password"
