@@ -10,6 +10,8 @@ export interface Figure {
   imageUrl: string;
   stock: number;
   description?: string;
+  userId?: string;
+  sellerUsername?: string;
 }
 
 // GET /api/cart/:userId returns a list of these
@@ -22,4 +24,5 @@ export interface CartItem {
 export interface UserSession {
   userId: string;
   username: string;
+  role?: string;
 }

@@ -23,9 +23,6 @@ export default function Navbar({ cartCount }: NavbarProps) {
         </Link>
 
         <div className="d-flex align-items-center gap-2">
-          <span className="shop-nav__hello d-none d-md-inline">
-            Hi, <strong>{username}</strong>
-          </span>
           <NavLink className="shop-nav__link" to="/home" end>
             <i className="bi bi-grid-3x3-gap-fill" aria-hidden="true"></i>
             <span className="d-none d-sm-inline ms-1">Catalogue</span>
@@ -34,6 +31,10 @@ export default function Navbar({ cartCount }: NavbarProps) {
             <i className="bi bi-bag-fill" aria-hidden="true"></i>
             <span className="d-none d-sm-inline ms-1">Cart</span>
             {cartCount > 0 && <span className="cart-count">{cartCount}</span>}
+          </NavLink>
+          <NavLink className="shop-nav__link" to="/profile">
+            <i className="bi bi-person-circle" aria-hidden="true"></i>
+            <span className="d-none d-sm-inline ms-1">{username}</span>
           </NavLink>
           <button type="button" className="shop-nav__link" onClick={handleLogout} aria-label="Log out" title="Log out">
             <i className="bi bi-box-arrow-right" aria-hidden="true"></i>

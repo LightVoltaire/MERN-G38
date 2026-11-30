@@ -7,22 +7,42 @@ import type { CartItem } from '../types/shop';
 import { buildPath } from '../utils/buildPath';
 import { categoryStyle } from '../utils/categories';
 
+interface PaymentCard {
+  id: string;
+  brand: string;
+  last4: string;
+  expiry: string;
+  holderName: string;
+}
+
 export default function CartPage() {
   const session = getSession();
   const userId = session?.userId ?? '';
 
   const [items, setItems] = useState<CartItem[]>([]);
+  const [cards, setCards] = useState<PaymentCard[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState('');
   const [loading, setLoading] = useState(true);
   const [checkoutMsg, setCheckoutMsg] = useState('');
-  // Bumped after removing an item, to reload the cart
+  const [checkoutErr, setCheckoutErr] = useState('');
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     if (!userId) return;
     let stale = false;
-    fetch(buildPath(`api/cart/${userId}`))
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: CartItem[]) => { if (!stale) setItems(data); })
+    Promise.all([
+      fetch(buildPath(`api/cart/${userId}`)).then((res) => (res.ok ? res.json() : [])),
+      fetch(buildPath(`api/payment-methods/${userId}`)).then((res) => (res.ok ? res.json() : [])),
+    ])
+      .then(([cartData, cardData]: [CartItem[], PaymentCard[]]) => {
+        if (!stale) {
+          setItems(cartData);
+          setCards(cardData);
+          if (cardData.length > 0 && !selectedCardId) {
+            setSelectedCardId(cardData[0].id);
+          }
+        }
+      })
       .catch(() => {})
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
@@ -38,18 +58,30 @@ export default function CartPage() {
   };
 
   const handleCheckout = async () => {
+    setCheckoutErr('');
+    if (cards.length === 0) {
+      setCheckoutErr('Please add a payment method in your Profile before checking out.');
+      return;
+    }
     const res = await fetch(buildPath('api/cart/checkout'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ userId }),
+      body: JSON.stringify({ userId, paymentMethodId: selectedCardId || cards[0].id }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setCheckoutErr(data.error || 'Checkout failed.');
+      return;
+    }
     setCheckoutMsg(data.message || 'Purchase completed!');
     setItems([]);
   };
 
-  const totalCost = items.reduce((sum, item) => sum + item.figure.price * item.quantity, 0);
+  const subtotal = items.reduce((sum, item) => sum + item.figure.price * item.quantity, 0);
+  const merchantFee = subtotal * 0.15;
+  const totalCost = subtotal + merchantFee;
   const totalCount = items.reduce((sum, item) => sum + item.quantity, 0);
+  const hasPaymentMethod = cards.length > 0;
 
   return (
     <>
@@ -124,11 +156,47 @@ export default function CartPage() {
             <div className="col-lg-4">
               <aside className="summary">
                 <h2 className="summary__title">Order summary</h2>
-                <div className="summary__row"><span>Items</span><span>{totalCount}</span></div>
+                <div className="summary__row"><span>Items ({totalCount})</span><span>${subtotal.toFixed(2)}</span></div>
+                <div className="summary__row"><span>Merchant fee (15%)</span><span>${merchantFee.toFixed(2)}</span></div>
                 <div className="summary__row"><span>Shipping</span><span className="text-success">Free</span></div>
                 <div className="summary__row summary__total"><span>Total</span><span>${totalCost.toFixed(2)}</span></div>
-                <button type="button" className="btn btn-gold w-100 py-2 mt-3" onClick={handleCheckout}>
-                  <i className="bi bi-lock-fill me-1" aria-hidden="true"></i>Complete purchase
+
+                <div className="mt-3 pt-3 border-top">
+                  <label className="form-label small fw-bold mb-1" htmlFor="cart-payment">
+                    <i className="bi bi-credit-card-2-front me-1" aria-hidden="true"></i>
+                    Payment method
+                  </label>
+                  {hasPaymentMethod ? (
+                    <select
+                      id="cart-payment"
+                      className="form-select form-select-sm"
+                      value={selectedCardId}
+                      onChange={(e) => setSelectedCardId(e.target.value)}
+                    >
+                      {cards.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.brand} •••• {c.last4} (Exp {c.expiry})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="alert alert-warning py-2 px-3 small mb-0">
+                      No payment method on file.{' '}
+                      <Link to="/profile" className="alert-link">Add a card in Profile</Link> to complete your purchase.
+                    </div>
+                  )}
+                </div>
+
+                {checkoutErr && <div className="alert alert-danger py-2 mt-2 mb-0 small">{checkoutErr}</div>}
+
+                <button
+                  type="button"
+                  className="btn btn-gold w-100 py-2 mt-3"
+                  onClick={handleCheckout}
+                  disabled={!hasPaymentMethod}
+                >
+                  <i className="bi bi-lock-fill me-1" aria-hidden="true"></i>
+                  {hasPaymentMethod ? 'Complete purchase' : 'Add payment method to buy'}
                 </button>
               </aside>
             </div>

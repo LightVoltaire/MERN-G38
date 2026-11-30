@@ -17,7 +17,7 @@ export default function FigureArt({ imageUrl, previewUrl, name, category, size =
   const [failedSrc, setFailedSrc] = useState('');
   const style = categoryStyle(category);
 
-  const src = previewUrl || (imageUrl ? buildPath(imageUrl) : '');
+  const src = previewUrl || (imageUrl ? (/^https?:\/\//i.test(imageUrl) ? imageUrl : buildPath(imageUrl)) : '');
   const showPhoto = src !== '' && src !== failedSrc;
 
   if (showPhoto) {
