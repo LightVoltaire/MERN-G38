@@ -45,6 +45,13 @@ export default function AuthPage() {
         return;
       }
 
+      if (isRegister) {
+        setNotice(data.message || 'Account created! Please check your email to verify before logging in.');
+        setIsRegister(false);
+        setPassword('');
+        return;
+      }
+
       const userId = data.userId ?? data.id ?? data._id;
       if (!userId) {
         setError('The API response did not include a valid user id.');
