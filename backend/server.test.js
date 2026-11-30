@@ -17,7 +17,7 @@ describe('Secret Shop API — All 12 Endpoints', () => {
   let addFigId;
 
   afterAll(async () => {
-    const db = client.db('FigurinesDB');
+    const db = client.db('figurinesDB');
     await db.collection('users').deleteOne({ username: testUser.username });
     if (figureId) await db.collection('figurines').deleteOne({ _id: new ObjectId(figureId) });
     if (addFigId) await db.collection('figurines').deleteOne({ _id: new ObjectId(addFigId) });
@@ -34,7 +34,7 @@ describe('Secret Shop API — All 12 Endpoints', () => {
   });
 
   test('2. GET /api/verify-email verifies the user account', async () => {
-    const db = client.db('FigurinesDB');
+    const db = client.db('figurinesDB');
     const user = await db.collection('users').findOne({ username: testUser.username });
     const res = await request(app).get(`/api/verify-email?token=${user.verificationToken}`);
     expect(res.statusCode).toBe(200);
@@ -57,7 +57,7 @@ describe('Secret Shop API — All 12 Endpoints', () => {
   });
 
   test('5. POST /api/reset-password resets the user password', async () => {
-    const db = client.db('FigurinesDB');
+    const db = client.db('figurinesDB');
     const user = await db.collection('users').findOne({ email: testUser.email });
     const res = await request(app).post('/api/reset-password').send({
       email: testUser.email,

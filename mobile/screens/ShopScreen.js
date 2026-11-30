@@ -16,7 +16,7 @@ import { API_BASE, resolveImage } from '../config';
 import { COLORS } from '../styles';
 import { useCart } from '../context/CartContext';
 
-const CATEGORIES = ['All', 'Anime', 'Comics', 'Games'];
+const CATEGORIES = ['All', 'Anime', 'Marvel', 'DC', 'Mecha', 'Video Games', 'Retro'];
 const SORTS = [
   { key: 'name', label: 'A–Z' },
   { key: 'priceAsc', label: 'Price ↑' },

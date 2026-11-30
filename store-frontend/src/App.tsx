@@ -1,22 +1,20 @@
-import type { ReactNode } from 'react';
 import { BrowserRouter as Router, Route, Navigate, Routes } from 'react-router-dom';
 import './App.css';
 
-import LoginPage from './pages/LoginPage';
-import CardPage from './pages/CardPage';
-import { getSession } from './utils/session';
-
-// Only shows its page to a logged-in user; everyone else goes to the login page
-function RequireLogin({ children }: { children: ReactNode }) {
-  return getSession() ? children : <Navigate to="/" replace />;
-}
+import AuthPage from './pages/AuthPage';
+import HomePage from './pages/HomePage';
+import CartPage from './pages/CartPage';
 
 function App() {
   return (
     <Router>
       <Routes>
-        <Route path="/" element={<LoginPage />} />
-        <Route path="/cards" element={<RequireLogin><CardPage /></RequireLogin>} />
+        <Route path="/" element={<AuthPage />} />
+        <Route path="/login" element={<AuthPage />} />
+        <Route path="/auth" element={<AuthPage />} />
+        <Route path="/home" element={<HomePage />} />
+        <Route path="/shop" element={<HomePage />} />
+        <Route path="/cart" element={<CartPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Router>
