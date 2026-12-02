@@ -128,6 +128,15 @@ describe('Secret Shop API — All 12 Endpoints', () => {
   });
 
   test('12. POST /api/cart/checkout completes checkout and clears cart', async () => {
+    await request(app).post('/api/cart/add').send({
+      userId: String(userId),
+      figureId: String(figureId)
+    });
+    const mongoose = require('mongoose');
+    await mongoose.connection.useDb('figurinesDB').collection('users').updateOne(
+      { _id: new mongoose.Types.ObjectId(String(userId)) },
+      { $set: { paymentMethods: [{ id: 'test-card-1', brand: 'Visa', last4: '4242', expMonth: '12', expYear: '2030' }] } }
+    );
     const res = await request(app).post('/api/cart/checkout').send({
       userId: String(userId)
     });
